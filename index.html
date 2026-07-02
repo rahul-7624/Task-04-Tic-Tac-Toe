@@ -1,0 +1,471 @@
+/**
+ * TicTacFlow — Game Logic
+ * SkillCraft Technology Internship · Task 04
+ *
+ * Features:
+ *  - Player vs Player mode
+ *  - Player vs Computer (Easy: random | Unbeatable: Minimax algorithm)
+ *  - Animated win-line SVG overlay
+ *  - Win/Draw detection with modal celebration
+ *  - Score tracking across rounds
+ *  - Full keyboard accessibility (arrow keys + Enter/Space to play)
+ */
+
+'use strict';
+
+/* ============================================================
+   CONSTANTS
+   ============================================================ */
+const EMPTY = null;
+const X     = 'X';
+const O     = 'O';
+
+const WIN_COMBOS = [
+  [0, 1, 2], [3, 4, 5], [6, 7, 8], // rows
+  [0, 3, 6], [1, 4, 7], [2, 5, 8], // cols
+  [0, 4, 8], [2, 4, 6],            // diagonals
+];
+
+// Win-line coordinates in SVG viewBox (3×3 grid, cell centers at 0.5, 1.5, 2.5)
+// Format: [x1, y1, x2, y2] mapped from winning combo cell indices
+const CELL_CENTERS = [
+  [0.5, 0.5], [1.5, 0.5], [2.5, 0.5],
+  [0.5, 1.5], [1.5, 1.5], [2.5, 1.5],
+  [0.5, 2.5], [1.5, 2.5], [2.5, 2.5],
+];
+
+/* ============================================================
+   DOM REFS
+   ============================================================ */
+const boardEl         = document.getElementById('board');
+const winLineSvg      = document.getElementById('win-line-svg');
+const winLineEl       = document.getElementById('win-line');
+const statusBar       = document.getElementById('status-bar');
+const statusIcon      = document.getElementById('status-icon');
+const statusText      = document.getElementById('status-text');
+const scoreXEl        = document.getElementById('score-x');
+const scoreOEl        = document.getElementById('score-o');
+const scoreDrawEl     = document.getElementById('score-draw');
+const scoreXLabel     = document.getElementById('score-x-label');
+const scoreOLabel     = document.getElementById('score-o-label');
+const scoreXBlock     = document.getElementById('score-x-block');
+const scoreOBlock     = document.getElementById('score-o-block');
+const btnReset        = document.getElementById('btn-reset');
+const btnClearScores  = document.getElementById('btn-clear-scores');
+const modePvP         = document.getElementById('mode-btn-pvp');
+const ModePvC         = document.getElementById('mode-btn-pvc');
+const diffRow         = document.getElementById('difficulty-row');
+const diffEasy        = document.getElementById('diff-easy');
+const diffHard        = document.getElementById('diff-hard');
+const modalOverlay    = document.getElementById('modal-overlay');
+const modalEmoji      = document.getElementById('modal-emoji');
+const modalTitle      = document.getElementById('modal-title');
+const modalSub        = document.getElementById('modal-sub');
+const modalPlayAgain  = document.getElementById('modal-play-again');
+const modalClose      = document.getElementById('modal-close');
+
+/* ============================================================
+   GAME STATE
+   ============================================================ */
+let board       = Array(9).fill(EMPTY);
+let currentPlayer = X;
+let gameOver    = false;
+let vsComputer  = false;
+let difficulty  = 'hard'; // 'easy' | 'hard'
+let scores      = { X: 0, O: 0, draw: 0 };
+let cellEls     = [];
+let aiThinking  = false;
+
+/* ============================================================
+   BOARD SETUP
+   ============================================================ */
+function buildBoard() {
+  boardEl.innerHTML = '';
+  cellEls = [];
+
+  for (let i = 0; i < 9; i++) {
+    const cell = document.createElement('div');
+    cell.className     = 'cell hoverable';
+    cell.dataset.index = i;
+    cell.setAttribute('role', 'gridcell');
+    cell.setAttribute('aria-label', `Row ${Math.floor(i / 3) + 1}, Column ${(i % 3) + 1}`);
+    cell.setAttribute('tabindex', '0');
+
+    cell.addEventListener('click', () => handleCellClick(i));
+    cell.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        handleCellClick(i);
+      }
+    });
+
+    boardEl.appendChild(cell);
+    cellEls.push(cell);
+  }
+
+  // Keyboard: arrow navigation
+  boardEl.addEventListener('keydown', handleBoardArrows);
+}
+
+function handleBoardArrows(e) {
+  const focused = document.activeElement;
+  if (!focused || !focused.dataset.index) return;
+
+  const idx = parseInt(focused.dataset.index);
+  let next  = -1;
+
+  if (e.key === 'ArrowRight') next = idx % 3 < 2 ? idx + 1 : idx;
+  if (e.key === 'ArrowLeft')  next = idx % 3 > 0 ? idx - 1 : idx;
+  if (e.key === 'ArrowDown')  next = idx < 6 ? idx + 3 : idx;
+  if (e.key === 'ArrowUp')    next = idx > 2 ? idx - 3 : idx;
+
+  if (next >= 0 && next !== idx) {
+    e.preventDefault();
+    cellEls[next].focus();
+  }
+}
+
+/* ============================================================
+   GAME LOGIC
+   ============================================================ */
+function handleCellClick(idx) {
+  if (gameOver || board[idx] !== EMPTY || aiThinking) return;
+  if (vsComputer && currentPlayer === O) return; // It's AI's turn
+
+  makeMove(idx, currentPlayer);
+
+  if (!gameOver && vsComputer && currentPlayer === O) {
+    scheduleAIMove();
+  }
+}
+
+function makeMove(idx, player) {
+  board[idx]  = player;
+  const cell  = cellEls[idx];
+  cell.textContent = player === X ? '✕' : '○';
+  cell.classList.remove('hoverable');
+  cell.classList.add(player.toLowerCase());
+  cell.setAttribute('aria-label', `${player} at Row ${Math.floor(idx / 3) + 1}, Column ${(idx % 3) + 1}`);
+  cell.setAttribute('aria-disabled', 'true');
+
+  const result = checkGame(board);
+
+  if (result.winner) {
+    handleWin(result.winner, result.combo);
+  } else if (result.draw) {
+    handleDraw();
+  } else {
+    currentPlayer = currentPlayer === X ? O : X;
+    updateStatus();
+  }
+}
+
+/* ---- Win/Draw Detection ---- */
+function checkGame(b) {
+  for (const [a, c, d] of WIN_COMBOS) {
+    if (b[a] !== EMPTY && b[a] === b[c] && b[a] === b[d]) {
+      return { winner: b[a], combo: [a, c, d], draw: false };
+    }
+  }
+  const draw = b.every(cell => cell !== EMPTY);
+  return { winner: null, combo: null, draw };
+}
+
+function handleWin(winner, combo) {
+  gameOver = true;
+
+  // Highlight winning cells
+  combo.forEach(i => {
+    cellEls[i].classList.add('win-cell');
+    cellEls[i].style.borderColor = 'rgba(52,211,153,0.5)';
+  });
+
+  // Draw win line
+  drawWinLine(combo);
+
+  // Status
+  statusBar.className = 'status-bar win';
+  const name = getPlayerName(winner);
+  statusText.textContent = `${name} wins! 🎉`;
+  statusIcon.textContent = winner === X ? '✕' : '○';
+
+  // Score
+  scores[winner]++;
+  const el = winner === X ? scoreXEl : scoreOEl;
+  el.textContent = scores[winner];
+  el.classList.add('bump');
+  el.addEventListener('animationend', () => el.classList.remove('bump'), { once: true });
+
+  // Modal
+  setTimeout(() => {
+    showModal(
+      winner === X ? '🏆' : '🎊',
+      `${name} Wins!`,
+      `Congratulations! Current score — X: ${scores.X} | O: ${scores.O}`
+    );
+  }, 700);
+}
+
+function handleDraw() {
+  gameOver = true;
+  statusBar.className  = 'status-bar draw';
+  statusIcon.textContent = '—';
+  statusText.textContent = "It's a Draw!";
+
+  scores.draw++;
+  scoreDrawEl.textContent = scores.draw;
+  scoreDrawEl.classList.add('bump');
+  scoreDrawEl.addEventListener('animationend', () => scoreDrawEl.classList.remove('bump'), { once: true });
+
+  setTimeout(() => {
+    showModal('🤝', "It's a Draw!", `Great match! Scores — X: ${scores.X} | O: ${scores.O}`);
+  }, 400);
+}
+
+/* ============================================================
+   AI — MINIMAX
+   ============================================================ */
+function scheduleAIMove() {
+  aiThinking = true;
+  setStatusThinking();
+
+  // Slight delay so the human move renders first
+  const delay = difficulty === 'easy' ? 400 : 500;
+  setTimeout(() => {
+    const move = difficulty === 'easy' ? getEasyMove() : getBestMove();
+    aiThinking = false;
+    if (move !== -1 && !gameOver) {
+      makeMove(move, O);
+    }
+  }, delay);
+}
+
+function getEasyMove() {
+  const empty = board
+    .map((v, i) => (v === EMPTY ? i : -1))
+    .filter(i => i !== -1);
+  if (empty.length === 0) return -1;
+  return empty[Math.floor(Math.random() * empty.length)];
+}
+
+function getBestMove() {
+  let bestScore = -Infinity;
+  let bestMove  = -1;
+
+  board.forEach((cell, i) => {
+    if (cell === EMPTY) {
+      board[i]  = O;
+      const s   = minimax(board, 0, false);
+      board[i]  = EMPTY;
+      if (s > bestScore) { bestScore = s; bestMove = i; }
+    }
+  });
+
+  return bestMove;
+}
+
+function minimax(b, depth, isMaximising) {
+  const { winner, draw } = checkGame(b);
+  if (winner === O) return 10 - depth;
+  if (winner === X) return depth - 10;
+  if (draw)         return 0;
+
+  if (isMaximising) {
+    let best = -Infinity;
+    b.forEach((cell, i) => {
+      if (cell === EMPTY) {
+        b[i]  = O;
+        best  = Math.max(best, minimax(b, depth + 1, false));
+        b[i]  = EMPTY;
+      }
+    });
+    return best;
+  } else {
+    let best = Infinity;
+    b.forEach((cell, i) => {
+      if (cell === EMPTY) {
+        b[i]  = X;
+        best  = Math.min(best, minimax(b, depth + 1, true));
+        b[i]  = EMPTY;
+      }
+    });
+    return best;
+  }
+}
+
+/* ============================================================
+   WIN LINE DRAWING
+   ============================================================ */
+function drawWinLine(combo) {
+  const [a, , d] = combo;
+  const [x1, y1] = CELL_CENTERS[a];
+  const [x2, y2] = CELL_CENTERS[d];
+
+  winLineEl.setAttribute('x1', x1);
+  winLineEl.setAttribute('y1', y1);
+  winLineEl.setAttribute('x2', x2);
+  winLineEl.setAttribute('y2', y2);
+
+  // Animate dashoffset to 0
+  const length = Math.hypot(x2 - x1, y2 - y1);
+  winLineEl.style.strokeDasharray  = length;
+  winLineEl.style.strokeDashoffset = length;
+  requestAnimationFrame(() => {
+    winLineEl.style.strokeDashoffset = '0';
+  });
+}
+
+function clearWinLine() {
+  winLineEl.setAttribute('x1', '0');
+  winLineEl.setAttribute('y1', '0');
+  winLineEl.setAttribute('x2', '0');
+  winLineEl.setAttribute('y2', '0');
+  winLineEl.style.strokeDashoffset = '0';
+}
+
+/* ============================================================
+   STATUS BAR
+   ============================================================ */
+function updateStatus() {
+  const name = getPlayerName(currentPlayer);
+  if (vsComputer && currentPlayer === O) {
+    setStatusThinking();
+    return;
+  }
+  statusBar.className    = `status-bar ${currentPlayer === X ? 'x-turn' : 'o-turn'}`;
+  statusIcon.textContent = currentPlayer === X ? '✕' : '○';
+  statusText.textContent = `${name}'s turn`;
+}
+
+function setStatusThinking() {
+  statusBar.className  = 'status-bar o-turn';
+  statusIcon.innerHTML = `<div class="thinking-dots"><span></span><span></span><span></span></div>`;
+  statusText.textContent = 'Computer thinking…';
+}
+
+function getPlayerName(player) {
+  if (vsComputer && player === O) return 'Computer';
+  return `Player ${player}`;
+}
+
+/* ============================================================
+   MODAL
+   ============================================================ */
+function showModal(emoji, title, sub) {
+  modalEmoji.textContent = emoji;
+  modalTitle.textContent = title;
+  modalSub.textContent   = sub;
+  modalOverlay.hidden    = false;
+
+  // Focus trap
+  modalPlayAgain.focus();
+}
+
+function hideModal() {
+  modalOverlay.hidden = true;
+}
+
+modalPlayAgain.addEventListener('click', () => {
+  hideModal();
+  resetGame();
+});
+
+modalClose.addEventListener('click', () => {
+  hideModal();
+});
+
+modalOverlay.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') hideModal();
+});
+
+/* ============================================================
+   RESET
+   ============================================================ */
+function resetGame() {
+  board         = Array(9).fill(EMPTY);
+  currentPlayer = X;
+  gameOver      = false;
+  aiThinking    = false;
+
+  clearWinLine();
+  buildBoard();
+  updateStatus();
+
+  // Remove any status classes
+  statusBar.className = `status-bar x-turn`;
+  statusIcon.textContent = '✕';
+  statusText.textContent = `${getPlayerName(X)}'s turn`;
+}
+
+/* ============================================================
+   MODE SWITCHING
+   ============================================================ */
+modePvP.addEventListener('click', () => {
+  vsComputer = false;
+  modePvP.classList.add('active');
+  ModePvC.classList.remove('active');
+  modePvP.setAttribute('aria-pressed', 'true');
+  ModePvC.setAttribute('aria-pressed', 'false');
+  diffRow.hidden = true;
+  scoreXLabel.textContent = 'Player X';
+  scoreOLabel.textContent = 'Player O';
+  resetGame();
+});
+
+ModePvC.addEventListener('click', () => {
+  vsComputer = true;
+  ModePvC.classList.add('active');
+  modePvP.classList.remove('active');
+  ModePvC.setAttribute('aria-pressed', 'true');
+  modePvP.setAttribute('aria-pressed', 'false');
+  diffRow.hidden = false;
+  scoreXLabel.textContent = 'You (X)';
+  scoreOLabel.textContent = 'Computer';
+  resetGame();
+});
+
+diffEasy.addEventListener('click', () => {
+  difficulty = 'easy';
+  diffEasy.classList.add('active');
+  diffHard.classList.remove('active');
+  diffEasy.setAttribute('aria-pressed', 'true');
+  diffHard.setAttribute('aria-pressed', 'false');
+  resetGame();
+});
+
+diffHard.addEventListener('click', () => {
+  difficulty = 'hard';
+  diffHard.classList.add('active');
+  diffEasy.classList.remove('active');
+  diffHard.setAttribute('aria-pressed', 'true');
+  diffEasy.setAttribute('aria-pressed', 'false');
+  resetGame();
+});
+
+/* ============================================================
+   BUTTON ACTIONS
+   ============================================================ */
+btnReset.addEventListener('click', () => {
+  hideModal();
+  resetGame();
+});
+
+btnClearScores.addEventListener('click', () => {
+  scores = { X: 0, O: 0, draw: 0 };
+  scoreXEl.textContent    = '0';
+  scoreOEl.textContent    = '0';
+  scoreDrawEl.textContent = '0';
+});
+
+/* ============================================================
+   KEYBOARD: Esc to reset modal
+   ============================================================ */
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !modalOverlay.hidden) hideModal();
+});
+
+/* ============================================================
+   INIT
+   ============================================================ */
+buildBoard();
+updateStatus();

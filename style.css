@@ -1,0 +1,54 @@
+# Task 04 — Tic-Tac-Toe Web Application
+
+**SkillCraft Technology · Web Development Internship**
+
+## Overview
+
+**TicTacFlow** is a polished tic-tac-toe game with two game modes: Player vs Player and Player vs Computer. The AI uses the **Minimax algorithm** — making it truly unbeatable at maximum difficulty. Built with vanilla HTML, CSS, and JavaScript.
+
+## Features Implemented
+
+| Feature | Details |
+|---------|---------|
+| **Player vs Player** | Two players take turns on the same device |
+| **Player vs Computer** | Human plays as X; AI plays as O |
+| **Easy AI** | Makes random valid moves |
+| **Unbeatable AI** | Minimax algorithm — optimal play, cannot be beaten |
+| **Win Detection** | Checks all 8 winning combinations after every move |
+| **Draw Detection** | Detects filled board with no winner |
+| **Animated Win Line** | SVG overlay draws a glowing line through the winning cells |
+| **Win/Draw Modal** | Celebration modal with emoji, result message, and play-again button |
+| **Score Tracking** | Tracks X wins, O wins, and draws across multiple rounds |
+| **Piece Animations** | Each placed piece pops in with a spring animation |
+| **Keyboard Navigation** | Arrow keys to navigate cells; `Enter`/`Space` to place a piece |
+| **Full Accessibility** | ARIA roles, `aria-live`, `aria-label` on all interactive elements |
+
+## Project Structure
+
+```
+Task-04-Tic-Tac-Toe/
+├── index.html   # Mode selector, board grid, scoreboard, modal
+├── style.css    # Dark theme, cell states, win line SVG, modal animation
+└── app.js       # Game logic, minimax AI, win detection, score management
+```
+
+## AI Algorithm — Minimax
+
+The unbeatable AI uses the **Minimax algorithm** with recursive tree search:
+
+- At each move, the AI explores all possible future game states
+- Assigns scores: AI win = +10, Human win = −10, Draw = 0
+- Depth penalty ensures the AI picks the **fastest** winning move
+- Result: The AI **never loses** — best outcome a human player can achieve is a draw
+
+## How to Run
+
+Open `index.html` in any modern browser — no build step required.
+
+## Keyboard Controls
+
+| Key | Action |
+|-----|--------|
+| `Arrow Keys` | Navigate cells |
+| `Enter` / `Space` | Place piece |
+| `Escape` | Close modal |
